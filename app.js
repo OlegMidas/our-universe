@@ -8,14 +8,15 @@ let chapter=0,frame=0,lastFocus=null,currentMedia=[],storageReady=false,busy=fal
 const map=$('#map'),scroll=$('#map-scroll'),planetHost=$('#planets'),rail=$('#chapter-rail'),story=$('#story');
 const mainImg=$('#memory-image'),mainVideo=$('#memory-video'),lightbox=$('#lightbox'),lightImg=$('#lightbox-image'),lightVideo=$('#lightbox-video'),planetDialog=$('#planet-dialog');
 const records=new Map(),drafts=new Map();let urls=[];const num=n=>String(n).padStart(2,'0');
+const months=['Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
 const starterColors=['#9ed0bc','#d5a5bf','#9cbce6'];
-const starterPlanets=starterColors.map((color,i)=>({id:'future-'+(i+6),title:'Планета '+num(i+6),date:'Новая орбита',text:'',media:[],planet:'assets/planets/planet-'+(i+6)+'.webp',color,editable:true}));
-const base=memories.concat(starterPlanets), allColors=starterColors.concat(['#9bbfd4','#c7ad99','#9b9fbf','#d3ac8b','#e2b9bc']);let planets=base.slice();
+const starterPlanets=starterColors.map((color,i)=>({id:'future-'+(i+6),title:months[i+5],date:months[i+5]+' 2026',month:true,text:'',media:[],planet:'assets/planets/planet-'+(i+6)+'.webp',color,editable:true}));
+const base=memories.map((m,i)=>({...m,month:true,date:months[i]+' 2026'})).concat(starterPlanets), allColors=starterColors.concat(['#9bbfd4','#c7ad99','#9b9fbf','#d3ac8b','#e2b9bc']);let planets=base.slice();
 const shortDate=m=>m.date.replace(' 2026','');
 function byId(id){return planets.findIndex(m=>m.id===id)}
 function refreshPlanets(){
  const prev=planets[chapter]?.id;
- planets=base.map(m=>{const r=records.get(m.id);return m.editable&&r?{...m,title:r.title||m.title,date:r.date||m.date}:m});
+ planets=base.map(m=>{const r=records.get(m.id);return m.editable&&r?{...m,title:r.title||m.title,date:m.month?m.date:(r.date||m.date)}:m});
  const custom=[...records.values()].filter(r=>r.custom&&typeof r.title==='string'&&r.id.startsWith('local-')).sort((a,b)=>(a.created||0)-(b.created||0)||a.id.localeCompare(b.id));
  custom.forEach((r,i)=>{const index=(i+3)%8+1;planets.push({id:r.id,title:r.title,date:r.date||'Новая орбита',color:allColors[i%allColors.length],planet:'assets/planets/planet-'+index+'.webp',text:'',media:[],editable:true})});
  chapter=Math.max(0,byId(prev));
@@ -27,9 +28,9 @@ function renderMap(){
   const planet=document.createElement('button');planet.className='planet';planet.type='button';planet.dataset.chapter=i;planet.style.setProperty('--planet',m.color);
   planet.setAttribute('aria-label',m.date+' — '+m.title);planet.setAttribute('aria-pressed',String(i===chapter));
   const img=new Image();img.src=m.planet;img.alt='';img.draggable=false;
-  const label=document.createElement('span');label.className='planet-label';const date=document.createElement('span');date.textContent=m.editable?m.title:shortDate(m);const n=document.createElement('small');n.textContent='ГЛАВА '+num(i+1);label.append(date,n);planet.append(img,label);planet.addEventListener('click',()=>selectChapter(i,true));planetHost.append(planet);
+  const label=document.createElement('span');label.className='planet-label';const date=document.createElement('span');date.textContent=m.month?shortDate(m):(m.editable?m.title:shortDate(m));const n=document.createElement('small');n.textContent='ГЛАВА '+num(i+1);label.append(date,n);planet.append(img,label);planet.addEventListener('click',()=>selectChapter(i,true));planetHost.append(planet);
   const chip=document.createElement('button');chip.className='chapter-chip';chip.type='button';chip.dataset.chapter=i;chip.setAttribute('aria-pressed',String(i===chapter));
-  const id=document.createElement('small');id.textContent=num(i+1);const text=document.createElement('span');text.textContent=m.editable?m.title:shortDate(m);chip.append(id,text);chip.addEventListener('click',()=>selectChapter(i,true));rail.append(chip);
+  const id=document.createElement('small');id.textContent=num(i+1);const text=document.createElement('span');text.textContent=m.month?shortDate(m):(m.editable?m.title:shortDate(m));chip.append(id,text);chip.addEventListener('click',()=>selectChapter(i,true));rail.append(chip);
  });layoutMap();
 }
 function svgEl(name,attrs){const el=document.createElementNS('http://www.w3.org/2000/svg',name);Object.entries(attrs).forEach(([k,v])=>el.setAttribute(k,String(v)));return el}
@@ -54,7 +55,7 @@ scroll.addEventListener('pointerdown',e=>{if(e.pointerType!=='mouse'||e.button!=
 scroll.addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.id)return;if(!drag.moved&&Math.abs(e.clientX-drag.x)<7)return;if(!drag.moved){drag.moved=true;scroll.setPointerCapture(e.pointerId);scroll.classList.add('dragging')}scroll.scrollLeft=drag.left+drag.x-e.clientX;e.preventDefault()});
 function endDrag(){if(drag?.moved){suppressClick=true;setTimeout(()=>suppressClick=false,120)}drag=null;scroll.classList.remove('dragging')}
 scroll.addEventListener('pointerup',endDrag);scroll.addEventListener('pointercancel',endDrag);scroll.addEventListener('lostpointercapture',endDrag);scroll.addEventListener('pointerleave',()=>{if(drag&&!drag.moved)endDrag()});scroll.addEventListener('click',e=>{if(suppressClick){e.preventDefault();e.stopPropagation();suppressClick=false}},true);
-function revealPlanet(i){const el=planetHost.children[i];if(!el)return;const x=el.offsetLeft;const left=scroll.scrollLeft,right=left+scroll.clientWidth;if(x-78<left||x+78>right)scroll.scrollTo({left:Math.max(0,x-scroll.clientWidth/2),behavior:reduced.matches?'auto':'smooth'});const c=rail.children[i];if(c){const x=c.offsetLeft-rail.offsetLeft;if(x<rail.scrollLeft||x+c.offsetWidth>rail.scrollLeft+rail.clientWidth)rail.scrollLeft=Math.max(0,x-rail.clientWidth/2)}}
+function revealPlanet(i){const el=planetHost.children[i];if(!el)return;const x=el.offsetLeft;const left=scroll.scrollLeft,right=left+scroll.clientWidth;if(x-78<left||x+78>right)scroll.scrollTo({left:Math.max(0,x-scroll.clientWidth/2),behavior:reduced.matches?'auto':'smooth'});const c=rail.children[i];if(c){const x=c.offsetLeft;if(x<rail.scrollLeft||x+c.offsetWidth>rail.scrollLeft+rail.clientWidth)rail.scrollLeft=Math.max(0,x-rail.clientWidth/2)}}
 function pause(v){v.pause();v.removeAttribute('src');v.load()}
 function formatTitle(m){return m.date+' · '+m.title}
 function setMedia(image,video,item,alt){
