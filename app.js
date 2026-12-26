@@ -1,106 +1,98 @@
 'use strict';
-const $=s=>document.querySelector(s);
-const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+const $=s=>document.querySelector(s), reduced=matchMedia('(prefers-reduced-motion: reduce)');
 let tg;
-function initTelegram(){try{const next=window.Telegram?.WebApp;if(!next||tg===next)return;tg=next;tg.ready();tg.expand();tg.setHeaderColor?.('#0b0f18');tg.setBackgroundColor?.('#0b0f18');tg.BackButton?.onClick(closeLightbox)}catch{}}
-initTelegram();document.querySelector('#telegram-sdk')?.addEventListener('load',initTelegram);
+function initTelegram(){try{const next=window.Telegram?.WebApp;if(!next||tg===next)return;tg=next;tg.ready();tg.expand();tg.setHeaderColor?.('#0b0f18');tg.setBackgroundColor?.('#0b0f18');tg.BackButton?.onClick(closeOverlay)}catch{}}
+initTelegram();$('#telegram-sdk')?.addEventListener('load',initTelegram);
 function feedback(){try{tg?.HapticFeedback?.selectionChanged()}catch{}}
-let chapter=0, frame=0, lastFocus=null;
-const map=$('#map'),planetHost=$('#planets'),rail=$('#chapter-rail'),story=$('#story');
-const mainImg=$('#memory-image'),mainVideo=$('#memory-video'),lightbox=$('#lightbox'),lightImg=$('#lightbox-image'),lightVideo=$('#lightbox-video');
-const coords=[[18,62],[32,27],[50.5,52],[70.8,25],[85,65]];
-const num=n=>String(n).padStart(2,'0');
+let chapter=0,frame=0,lastFocus=null,currentMedia=[],storageReady=false,busy=false,editingId=null;
+const map=$('#map'),scroll=$('#map-scroll'),planetHost=$('#planets'),rail=$('#chapter-rail'),story=$('#story');
+const mainImg=$('#memory-image'),mainVideo=$('#memory-video'),lightbox=$('#lightbox'),lightImg=$('#lightbox-image'),lightVideo=$('#lightbox-video'),planetDialog=$('#planet-dialog');
+const records=new Map(),drafts=new Map();let urls=[];const num=n=>String(n).padStart(2,'0');
+const starterColors=['#9ed0bc','#d5a5bf','#9cbce6'];
+const starterPlanets=starterColors.map((color,i)=>({id:'future-'+(i+6),title:'Планета '+num(i+6),date:'Новая орбита',text:'',media:[],planet:'assets/planets/planet-'+(i+6)+'.webp',color,editable:true}));
+const base=memories.concat(starterPlanets), allColors=starterColors.concat(['#9bbfd4','#c7ad99','#9b9fbf','#d3ac8b','#e2b9bc']);let planets=base.slice();
 const shortDate=m=>m.date.replace(' 2026','');
-memories.forEach((m,i)=>{
-  const planet=document.createElement('button');planet.className='planet';planet.type='button';planet.dataset.chapter=i;planet.style.left=coords[i][0]+'%';planet.style.top=coords[i][1]+'%';planet.style.setProperty('--planet',m.color);
-  planet.setAttribute('aria-label',m.date+' — '+m.title);planet.setAttribute('aria-pressed','false');
+function byId(id){return planets.findIndex(m=>m.id===id)}
+function refreshPlanets(){
+ const prev=planets[chapter]?.id;
+ planets=base.map(m=>{const r=records.get(m.id);return m.editable&&r?{...m,title:r.title||m.title,date:r.date||m.date}:m});
+ const custom=[...records.values()].filter(r=>r.custom&&typeof r.title==='string'&&r.id.startsWith('local-')).sort((a,b)=>(a.created||0)-(b.created||0)||a.id.localeCompare(b.id));
+ custom.forEach((r,i)=>{const index=(i+3)%8+1;planets.push({id:r.id,title:r.title,date:r.date||'Новая орбита',color:allColors[i%allColors.length],planet:'assets/planets/planet-'+index+'.webp',text:'',media:[],editable:true})});
+ chapter=Math.max(0,byId(prev));
+ renderMap();
+}
+function renderMap(){
+ planetHost.replaceChildren();rail.replaceChildren();map.style.setProperty('--map-width',Math.max(740,planets.length*146+70)+'px');
+ planets.forEach((m,i)=>{
+  const planet=document.createElement('button');planet.className='planet';planet.type='button';planet.dataset.chapter=i;planet.style.setProperty('--planet',m.color);
+  planet.setAttribute('aria-label',m.date+' — '+m.title);planet.setAttribute('aria-pressed',String(i===chapter));
   const img=new Image();img.src=m.planet;img.alt='';img.draggable=false;
-  const label=document.createElement('span');label.className='planet-label';
-  const date=document.createElement('span');date.textContent=shortDate(m);const n=document.createElement('small');n.textContent='ГЛАВА '+num(i+1);
-  label.append(date,n);planet.append(img,label);planet.addEventListener('click',()=>selectChapter(i,true));planetHost.append(planet);
-  const chip=document.createElement('button');chip.className='chapter-chip';chip.type='button';chip.dataset.chapter=i;chip.setAttribute('aria-pressed','false');
-  const id=document.createElement('small');id.textContent=num(i+1);const text=document.createElement('span');text.textContent=shortDate(m);chip.append(id,text);chip.addEventListener('click',()=>selectChapter(i,true));rail.append(chip);
-});
+  const label=document.createElement('span');label.className='planet-label';const date=document.createElement('span');date.textContent=m.editable?m.title:shortDate(m);const n=document.createElement('small');n.textContent='ГЛАВА '+num(i+1);label.append(date,n);planet.append(img,label);planet.addEventListener('click',()=>selectChapter(i,true));planetHost.append(planet);
+  const chip=document.createElement('button');chip.className='chapter-chip';chip.type='button';chip.dataset.chapter=i;chip.setAttribute('aria-pressed',String(i===chapter));
+  const id=document.createElement('small');id.textContent=num(i+1);const text=document.createElement('span');text.textContent=m.editable?m.title:shortDate(m);chip.append(id,text);chip.addEventListener('click',()=>selectChapter(i,true));rail.append(chip);
+ });layoutMap();
+}
+function svgEl(name,attrs){const el=document.createElementNS('http://www.w3.org/2000/svg',name);Object.entries(attrs).forEach(([k,v])=>el.setAttribute(k,String(v)));return el}
+function layoutMap(){
+ const w=map.clientWidth,h=map.clientHeight;if(!w||!h)return;
+ const ys=[.64,.27,.54,.25,.64,.27,.53,.26],pad=86;
+ const points=planets.map((m,i)=>[pad+(w-pad*2)*i/Math.max(1,planets.length-1),ys[i%ys.length]*h]);
+ const buttons=planetHost.children;points.forEach(([x,y],i)=>{if(buttons[i]){buttons[i].style.left=x+'px';buttons[i].style.top=y+'px'}});
+ $('#route').setAttribute('viewBox',`0 0 ${w} ${h}`);
+ let d=points.length?`M${points[0][0]} ${points[0][1]}`:'';const grid=$('#route-grid'),starHost=$('#route-stars');grid.replaceChildren();starHost.replaceChildren();
+ for(let i=1;i<points.length;i++){const [x0,y0]=points[i-1],[x1,y1]=points[i],mid=(x0+x1)/2;d+=` C${mid} ${y0} ${mid} ${y1} ${x1} ${y1}`;starHost.append(svgEl('circle',{cx:mid,cy:(y0+y1)/2,r:2.5}));}
+ for(let i=0;i<points.length;i+=4){const x=points[i][0]+210;grid.append(svgEl('ellipse',{cx:x,cy:h*.48,rx:305,ry:h*.35,transform:`rotate(-12 ${x} ${h*.48})`}),svgEl('ellipse',{cx:x,cy:h*.48,rx:273,ry:h*.26,transform:`rotate(-12 ${x} ${h*.48})`}))}
+ $('#route-line').setAttribute('d',d);$('#route-lit').setAttribute('d',d);updateProgress();updatePan();
+}
+function updateProgress(){$('#route-lit').style.strokeDashoffset=String(100-100*chapter/Math.max(1,planets.length-1))}
+function updatePan(){$('#pan-left').disabled=scroll.scrollLeft<2;$('#pan-right').disabled=scroll.scrollLeft+scroll.clientWidth>=scroll.scrollWidth-2}
+function panBy(direction){scroll.scrollBy({left:direction*Math.max(180,scroll.clientWidth*.68),behavior:reduced.matches?'auto':'smooth'})}
+$('#pan-left').addEventListener('click',()=>panBy(-1));$('#pan-right').addEventListener('click',()=>panBy(1));scroll.addEventListener('scroll',updatePan,{passive:true});
+scroll.addEventListener('keydown',e=>{if(e.target===scroll&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();panBy(e.key==='ArrowRight'?1:-1)}});
+let drag=null,suppressClick=false;
+scroll.addEventListener('pointerdown',e=>{if(e.pointerType!=='mouse'||e.button!==0)return;drag={id:e.pointerId,x:e.clientX,left:scroll.scrollLeft,moved:false};suppressClick=false});
+scroll.addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.id)return;if(!drag.moved&&Math.abs(e.clientX-drag.x)<7)return;if(!drag.moved){drag.moved=true;scroll.setPointerCapture(e.pointerId);scroll.classList.add('dragging')}scroll.scrollLeft=drag.left+drag.x-e.clientX;e.preventDefault()});
+function endDrag(){if(drag?.moved){suppressClick=true;setTimeout(()=>suppressClick=false,120)}drag=null;scroll.classList.remove('dragging')}
+scroll.addEventListener('pointerup',endDrag);scroll.addEventListener('pointercancel',endDrag);scroll.addEventListener('lostpointercapture',endDrag);scroll.addEventListener('pointerleave',()=>{if(drag&&!drag.moved)endDrag()});scroll.addEventListener('click',e=>{if(suppressClick){e.preventDefault();e.stopPropagation();suppressClick=false}},true);
+function revealPlanet(i){const el=planetHost.children[i];if(!el)return;const x=el.offsetLeft;const left=scroll.scrollLeft,right=left+scroll.clientWidth;if(x-78<left||x+78>right)scroll.scrollTo({left:Math.max(0,x-scroll.clientWidth/2),behavior:reduced.matches?'auto':'smooth'});const c=rail.children[i];if(c){const x=c.offsetLeft-rail.offsetLeft;if(x<rail.scrollLeft||x+c.offsetWidth>rail.scrollLeft+rail.clientWidth)rail.scrollLeft=Math.max(0,x-rail.clientWidth/2)}}
 function pause(v){v.pause();v.removeAttribute('src');v.load()}
 function formatTitle(m){return m.date+' · '+m.title}
 function setMedia(image,video,item,alt){
-  if(item.type==='video'){image.hidden=true;image.removeAttribute('src');video.hidden=false;video.poster=item.poster||'';video.src=item.src}
-  else {pause(video);video.hidden=true;image.hidden=false;image.src=item.src;image.alt=alt}
+ if(item.type==='video'){image.hidden=true;image.removeAttribute('src');video.hidden=false;video.poster=item.poster||'';video.src=item.src}
+ else {pause(video);video.hidden=true;image.hidden=false;image.src=item.src;image.alt=alt}
 }
-function selectFrame(i,withFeedback=true){
-  const m=memories[chapter];if(i<0||i>=m.media.length)return;
-  frame=i;const item=m.media[i];
-  const alt=formatTitle(m)+' — кадр '+(i+1);
-  setMedia(mainImg,mainVideo,item,alt);
-  $('#media-backdrop').style.backgroundImage='url("'+(item.poster||item.src)+'")';
-  $('#media-count').textContent=num(i+1)+' / '+num(m.media.length);
-  $('#prev-media').disabled=i===0;$('#next-media').disabled=i===m.media.length-1;
-  $('#enlarge').setAttribute('aria-label',item.type==='video'?'Открыть видео на весь экран':'Открыть фотографию на весь экран');
-  document.querySelectorAll('.thumb').forEach((el,k)=>el.setAttribute('aria-pressed',String(k===i)));
-  if(lightbox.open)renderLightbox();
-  if(withFeedback)feedback();
+function selectFrame(i,withFeedback=true){const m=planets[chapter];if(i<0||i>=currentMedia.length)return;frame=i;const item=currentMedia[i];setMedia(mainImg,mainVideo,item,formatTitle(m)+' — кадр '+(i+1));$('#media-backdrop').style.backgroundImage='url("'+(item.poster||item.src)+'")';$('#media-count').textContent=num(i+1)+' / '+num(currentMedia.length);$('#prev-media').disabled=i===0;$('#next-media').disabled=i===currentMedia.length-1;$('#enlarge').setAttribute('aria-label',item.type==='video'?'Открыть видео на весь экран':'Открыть фотографию на весь экран');document.querySelectorAll('.thumb').forEach((el,k)=>el.setAttribute('aria-pressed',String(k===i)));const active=$('#thumbnails').children[i];if(active){const host=$('#thumbnails');if(active.offsetLeft<host.scrollLeft||active.offsetLeft+active.offsetWidth>host.scrollLeft+host.clientWidth)host.scrollLeft=Math.max(0,active.offsetLeft-host.clientWidth/2)}if(lightbox.open)renderLightbox();if(withFeedback)feedback()}
+function renderThumbs(){const host=$('#thumbnails');host.replaceChildren();currentMedia.forEach((item,i)=>{const b=document.createElement('button');b.type='button';b.className='thumb';b.setAttribute('aria-label',(item.type==='video'?'Видео ':'Кадр ')+(i+1));b.setAttribute('aria-pressed','false');const img=new Image();img.src=item.poster||item.src;img.alt='';img.loading='lazy';b.append(img);if(item.type==='video'){const icon=document.createElement('span');icon.className='thumb-video';icon.textContent='▶';b.append(icon)}b.addEventListener('click',()=>selectFrame(i));host.append(b)})}
+function renderMedia(preferred=0){
+ const m=planets[chapter],rec=records.get(m.id);if(lightbox.open)closeLightbox();pause(mainVideo);mainImg.removeAttribute('src');$('#media-backdrop').style.backgroundImage='none';$('#thumbnails').replaceChildren();$('#local-photos').replaceChildren();urls.forEach(u=>URL.revokeObjectURL(u));urls=[];
+ const added=(rec?.photos||[]).filter(p=>p.blob instanceof Blob).map(p=>{const src=URL.createObjectURL(p.blob);urls.push(src);return {type:'image',src,localId:p.id}});
+ currentMedia=m.media.concat(added);$('#gallery').hidden=!currentMedia.length;$('#empty-gallery').hidden=!!currentMedia.length;
+ if(currentMedia.length){renderThumbs();selectFrame(Math.min(preferred,currentMedia.length-1),false)}
+ added.forEach((p,i)=>{const row=document.createElement('div');row.className='local-photo';const show=document.createElement('button');show.type='button';show.className='local-preview';show.setAttribute('aria-label','Показать добавленное фото '+(i+1));const im=new Image();im.src=p.src;im.alt='';show.append(im);show.addEventListener('click',()=>{selectFrame(m.media.length+i);$('#gallery').scrollIntoView({block:'nearest',behavior:reduced.matches?'auto':'smooth'})});const del=document.createElement('button');del.type='button';del.className='remove-photo';del.textContent='×';del.setAttribute('aria-label','Удалить добавленное фото '+(i+1));del.addEventListener('click',()=>removePhoto(m.id,p.localId));row.append(show,del);$('#local-photos').append(row)});
 }
-function renderThumbs(){
- const host=$('#thumbnails');host.replaceChildren();
- memories[chapter].media.forEach((item,i)=>{
-  const button=document.createElement('button');button.type='button';button.className='thumb';button.setAttribute('aria-label',(item.type==='video'?'Видео ':'Кадр ')+(i+1));button.setAttribute('aria-pressed','false');
-  const img=new Image();img.src=item.poster||item.src;img.alt='';img.loading='lazy';button.append(img);
-  if(item.type==='video'){const icon=document.createElement('span');icon.className='thumb-video';icon.textContent='▶';button.append(icon)}
-  button.addEventListener('click',()=>selectFrame(i));host.append(button);
- });
-}
-function selectChapter(i,fromMap=false){
- if(i<0||i>=memories.length)return;
- chapter=i;frame=0;const m=memories[i];document.documentElement.style.setProperty('--accent',m.color);
- document.querySelectorAll('[data-chapter]').forEach(e=>e.setAttribute('aria-pressed',String(Number(e.dataset.chapter)===i)));
- $('#chapter-count').textContent=num(i+1)+' — '+num(memories.length);
- $('#map-count').textContent=num(i+1)+' / '+num(memories.length);
- $('#route-lit').style.strokeDashoffset=String([100,75,50,25,0][i]);
- $('#chapter-date').textContent=m.date;$('#chapter-title').textContent=m.title;$('#chapter-text').textContent=m.text;
- $('#prev-chapter').disabled=i===0;$('#next-label').textContent=i===memories.length-1?'Вернуться к началу':'Следующая планета';
- $('#live').textContent=formatTitle(m);
- renderThumbs();selectFrame(0,false);
- if(fromMap){feedback();if(matchMedia('(max-width:740px)').matches)story.scrollIntoView({behavior:reduced.matches?'auto':'smooth',block:'start'});}
- if(!reduced.matches&&story.animate)story.animate([{opacity:.76,transform:'translateY(4px)'},{opacity:1,transform:'translateY(0)'}],{duration:280,easing:'ease-out'});
-}
-$('#prev-media').addEventListener('click',()=>selectFrame(frame-1));
-$('#next-media').addEventListener('click',()=>selectFrame(frame+1));
-$('#prev-chapter').addEventListener('click',()=>{selectChapter(chapter-1);feedback()});
-$('#next-chapter').addEventListener('click',()=>{selectChapter((chapter+1)%memories.length);feedback()});
-$('.brand').addEventListener('click',e=>{e.preventDefault();selectChapter(0);window.scrollTo({top:0,behavior:reduced.matches?'auto':'smooth'})});
-function renderLightbox(){
- const m=memories[chapter],item=m.media[frame];mainVideo.pause();
- setMedia(lightImg,lightVideo,item,formatTitle(m));
- $('#lightbox-meta').textContent=m.date+' · '+num(frame+1)+' / '+num(m.media.length);
- $('#lightbox-prev').disabled=frame===0;$('#lightbox-next').disabled=frame===m.media.length-1;
-}
+function selectChapter(i,fromMap=false){if(i<0||i>=planets.length)return;chapter=i;frame=0;const m=planets[i];document.documentElement.style.setProperty('--accent',m.color);document.querySelectorAll('[data-chapter]').forEach(e=>e.setAttribute('aria-pressed',String(Number(e.dataset.chapter)===i)));$('#chapter-count').textContent=num(i+1)+' — '+num(planets.length);$('#map-count').textContent=num(i+1)+' / '+num(planets.length);updateProgress();$('#chapter-date').textContent=m.date;$('#chapter-title').textContent=m.title;$('#chapter-text').textContent=m.text;$('#chapter-text').hidden=!m.text;$('#prev-chapter').disabled=i===0;$('#next-label').textContent=i===planets.length-1?'Вернуться к началу':'Следующая планета';$('#live').textContent=formatTitle(m);renderMedia();renderJournal();revealPlanet(i);if(fromMap){feedback();if(matchMedia('(max-width:740px)').matches)story.scrollIntoView({behavior:reduced.matches?'auto':'smooth',block:'start'})}if(!reduced.matches&&story.animate)story.animate([{opacity:.76,transform:'translateY(4px)'},{opacity:1,transform:'translateY(0)'}],{duration:280,easing:'ease-out'})}
+function status(text='',error=false){const e=$('#journal-status');e.textContent=text;e.classList.toggle('error',error)}
+function renderJournal(){const m=planets[chapter],r=records.get(m.id);$('#planet-note').value=drafts.has(m.id)?drafts.get(m.id):(r?.note||'');$('#edit-planet').hidden=!m.editable;status(storageReady?(drafts.has(m.id)?'Есть несохранённые изменения.':''):'Локальное хранилище недоступно.');refreshControls()}
+function refreshControls(){const disabled=!storageReady||busy;$('#add-planet').disabled=disabled||planets.length>=58;$('#edit-planet').disabled=disabled;$('#save-note').disabled=disabled||!drafts.has(planets[chapter].id);$('#add-photo').disabled=disabled;$('#empty-add-photo').disabled=disabled;$('#planet-submit').disabled=disabled;document.querySelectorAll('.remove-photo').forEach(e=>e.disabled=disabled)}
+async function runFor(id,action,success){if(!storageReady||busy)return;busy=true;refreshControls();try{const rec=await action();records.set(id,rec);if(planets[chapter]?.id===id)success(rec)}catch(e){if(planets[chapter]?.id===id)status(e?.name==='QuotaExceededError'?'На устройстве недостаточно места.':'Не удалось сохранить. Проверь доступ к хранилищу и повтори.',true)}finally{busy=false;refreshControls()}}
+$('#planet-note').addEventListener('input',()=>{const id=planets[chapter].id,value=$('#planet-note').value;if(value===(records.get(id)?.note||''))drafts.delete(id);else drafts.set(id,value);status(drafts.has(id)?'Есть несохранённые изменения.':'');refreshControls()});
+$('#save-note').addEventListener('click',()=>{const id=planets[chapter].id,note=$('#planet-note').value;runFor(id,async()=>{const rec=await JournalStore.update(id,r=>({...r,note}));if(drafts.get(id)===note)drafts.delete(id);return rec},()=>status(drafts.has(id)?'Есть несохранённые изменения.':'Заметка сохранена на устройстве.'))});
+const localId=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+async function compress(file){if(!/^image\/(jpeg|png|webp|avif)$/.test(file.type)||file.size>25*1024*1024)throw new Error('Unsupported file');const url=URL.createObjectURL(file);try{const im=new Image();im.src=url;await im.decode();const w=im.naturalWidth,h=im.naturalHeight;if(!w||!h)throw new Error('Bad image');const scale=Math.min(1,1600/Math.max(w,h)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(w*scale));c.height=Math.max(1,Math.round(h*scale));const ctx=c.getContext('2d');ctx.fillStyle='#10141d';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(im,0,0,c.width,c.height);return await new Promise((resolve,reject)=>c.toBlob(b=>b?resolve(b):reject(new Error('Cannot encode')),'image/jpeg',.84))}finally{URL.revokeObjectURL(url)}}
+['add-photo','empty-add-photo'].forEach(id=>$('#'+id).addEventListener('click',()=>$('#photo-input').click()));
+$('#photo-input').addEventListener('change',async e=>{const files=Array.from(e.target.files||[]);e.target.value='';if(!files.length||!storageReady||busy)return;const id=planets[chapter].id,room=Math.max(0,25-(records.get(id)?.photos?.length||0));if(!room){status('На одной планете можно сохранить до 25 новых фото.',true);return}busy=true;refreshControls();status('Подготавливаю фото…');let processed=[],failed=0;try{for(const file of files.slice(0,room)){try{processed.push({id:localId(),blob:await compress(file)})}catch{failed++}}if(processed.length){const rec=await JournalStore.update(id,r=>{const photos=(r.photos||[]).concat(processed);if(photos.length>25)throw new Error('Photo limit');return {...r,photos}});records.set(id,rec);if(planets[chapter]?.id===id){renderMedia(planets[chapter].media.length+rec.photos.length-processed.length);status(`Добавлено: ${processed.length}. ${failed||files.length>room?'Некоторые файлы не добавлены (формат, размер или лимит).':''}`)}}else if(planets[chapter]?.id===id)status('Фото не добавлено. Выбери JPG, PNG, WebP или AVIF до 25 МБ.',true)}catch(e){if(planets[chapter]?.id===id)status(e?.name==='QuotaExceededError'?'На устройстве недостаточно места.':'Не удалось сохранить фото. Попробуй ещё раз.',true)}finally{busy=false;refreshControls()}});
+function removePhoto(id,photoId){if(!confirm('Удалить это фото с данного устройства?'))return;runFor(id,()=>JournalStore.update(id,r=>({...r,photos:(r.photos||[]).filter(p=>p.id!==photoId)})),()=>{renderMedia();status('Фото удалено.')})}
+function openPlanetDialog(edit=false){if(!storageReady||busy)return;const m=planets[chapter];editingId=edit?m.id:null;$('#planet-dialog-title').textContent=edit?'Изменить планету':'Новая планета';$('#planet-name').value=edit?m.title:'';$('#planet-date').value=edit&&m.date!=='Новая орбита'?m.date:'';$('#planet-submit').firstElementChild.textContent=edit?'Сохранить':'Создать планету';$('#planet-form-status').textContent='';lastFocus=document.activeElement;planetDialog.showModal();document.body.style.overflow='hidden';try{tg?.BackButton?.show()}catch{};$('#planet-name').focus()}
+$('#add-planet').addEventListener('click',()=>openPlanetDialog());$('#edit-planet').addEventListener('click',()=>openPlanetDialog(true));$('#planet-dialog-close').addEventListener('click',()=>planetDialog.close());planetDialog.addEventListener('click',e=>{if(e.target===planetDialog)planetDialog.close()});planetDialog.addEventListener('close',()=>{document.body.style.overflow='';try{tg?.BackButton?.hide()}catch{};lastFocus?.focus()});
+$('#planet-form').addEventListener('submit',async e=>{e.preventDefault();if(!storageReady||busy)return;const title=$('#planet-name').value.trim(),date=$('#planet-date').value.trim()||'Новая орбита';if(!title){$('#planet-form-status').textContent='Введи название.';return}const id=editingId||'local-'+localId();busy=true;refreshControls();try{const rec=await JournalStore.update(id,r=>({...r,title,date,...(!editingId?{custom:true,created:Date.now()}: {})}));records.set(id,rec);planetDialog.close();refreshPlanets();selectChapter(byId(id),true);status('Планета сохранена на устройстве.')}catch(e){$('#planet-form-status').textContent='Не удалось сохранить планету.'}finally{busy=false;refreshControls()}});
+$('#prev-media').addEventListener('click',()=>selectFrame(frame-1));$('#next-media').addEventListener('click',()=>selectFrame(frame+1));$('#prev-chapter').addEventListener('click',()=>{selectChapter(chapter-1);feedback()});$('#next-chapter').addEventListener('click',()=>{selectChapter((chapter+1)%planets.length);feedback()});$('.brand').addEventListener('click',e=>{e.preventDefault();selectChapter(0);window.scrollTo({top:0,behavior:reduced.matches?'auto':'smooth'})});
+function renderLightbox(){const m=planets[chapter],item=currentMedia[frame];if(!item)return;mainVideo.pause();setMedia(lightImg,lightVideo,item,formatTitle(m));$('#lightbox-meta').textContent=m.date+' · '+num(frame+1)+' / '+num(currentMedia.length);$('#lightbox-prev').disabled=frame===0;$('#lightbox-next').disabled=frame===currentMedia.length-1}
 function closeLightbox(){if(lightbox.open)lightbox.close()}
-$('#enlarge').addEventListener('click',()=>{lastFocus=document.activeElement;lightbox.showModal();document.body.style.overflow='hidden';renderLightbox();try{tg?.BackButton?.show()}catch{};$('#lightbox-close').focus()});
-$('#lightbox-close').addEventListener('click',closeLightbox);
-lightbox.addEventListener('close',()=>{pause(lightVideo);document.body.style.overflow='';try{tg?.BackButton?.hide()}catch{};lastFocus?.focus()});
-lightbox.addEventListener('click',e=>{if(e.target===lightbox)closeLightbox()});
-$('#lightbox-prev').addEventListener('click',()=>selectFrame(frame-1));
-$('#lightbox-next').addEventListener('click',()=>selectFrame(frame+1));
-document.addEventListener('keydown',e=>{if(e.target instanceof HTMLVideoElement||e.altKey||e.ctrlKey||e.metaKey)return;
- if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
-  if(lightbox.open||e.target.closest('.gallery')){e.preventDefault();selectFrame(frame+(e.key==='ArrowRight'?1:-1))}
-  else if(e.target.closest('#planets,#chapter-rail')){e.preventDefault();const next=Math.max(0,Math.min(memories.length-1,chapter+(e.key==='ArrowRight'?1:-1)));selectChapter(next);e.target.parentElement.querySelector('[data-chapter="'+next+'"]')?.focus()}
- }
-});
-function addSwipe(el){let x=null,y=null;el.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'||e.target.closest('button,video'))return;x=e.clientX;y=e.clientY},{passive:true});el.addEventListener('pointerup',e=>{if(x===null)return;const dx=e.clientX-x,dy=e.clientY-y;x=null;y=null;if(Math.abs(dx)>50&&Math.abs(dx)>Math.abs(dy)*1.5)selectFrame(frame+(dx<0?1:-1))},{passive:true});el.addEventListener('pointercancel',()=>{x=null;y=null},{passive:true})}
-addSwipe($('#media-stage'));addSwipe(lightbox);
-const canvas=$('#stars'),ctx=canvas.getContext('2d');let seed=17;
-const rand=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296};
-const stars=Array.from({length:210},()=>({x:rand(),y:rand(),r:rand()*.95+.25,a:.18+rand()*.64,s:rand()}));
-function drawStars(){
- const rect=canvas.getBoundingClientRect(),dpr=Math.min(devicePixelRatio||1,2);
- canvas.width=Math.round(rect.width*dpr);canvas.height=Math.round(rect.height*dpr);ctx.scale(dpr,dpr);
- for(const star of stars){
-  const x=star.x*rect.width,y=star.y*rect.height;
-  ctx.globalAlpha=star.a;ctx.fillStyle=star.s>.8?'#d4b992':'#bfc9dc';
-  ctx.beginPath();ctx.arc(x,y,star.r,0,Math.PI*2);ctx.fill();
-  if(star.r>1&&star.s>.9){ctx.globalAlpha=star.a*.4;ctx.fillRect(x-3,y-.3,6,.6);ctx.fillRect(x-.3,y-3,.6,6)}
- }ctx.globalAlpha=1;
-}
-new ResizeObserver(drawStars).observe(map);drawStars();
-selectChapter(0);
+function closeOverlay(){if(planetDialog.open)planetDialog.close();else closeLightbox()}
+$('#enlarge').addEventListener('click',()=>{if(!currentMedia.length)return;lastFocus=document.activeElement;lightbox.showModal();document.body.style.overflow='hidden';renderLightbox();try{tg?.BackButton?.show()}catch{};$('#lightbox-close').focus()});$('#lightbox-close').addEventListener('click',closeLightbox);lightbox.addEventListener('close',()=>{pause(lightVideo);lightImg.removeAttribute('src');document.body.style.overflow='';try{tg?.BackButton?.hide()}catch{};lastFocus?.focus()});lightbox.addEventListener('click',e=>{if(e.target===lightbox)closeLightbox()});$('#lightbox-prev').addEventListener('click',()=>selectFrame(frame-1));$('#lightbox-next').addEventListener('click',()=>selectFrame(frame+1));
+document.addEventListener('keydown',e=>{if(e.target instanceof HTMLVideoElement||e.target.matches('input,textarea')||e.altKey||e.ctrlKey||e.metaKey||planetDialog.open)return;if(e.key==='ArrowLeft'||e.key==='ArrowRight'){if(lightbox.open||e.target.closest('.gallery')){e.preventDefault();selectFrame(frame+(e.key==='ArrowRight'?1:-1))}else if(e.target.closest('#planets,#chapter-rail')){e.preventDefault();const next=Math.max(0,Math.min(planets.length-1,chapter+(e.key==='ArrowRight'?1:-1)));selectChapter(next);e.target.parentElement.querySelector('[data-chapter="'+next+'"]')?.focus({preventScroll:true})}}});
+function addSwipe(el){let x=null,y=null;el.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'||e.target.closest('button,video'))return;x=e.clientX;y=e.clientY},{passive:true});el.addEventListener('pointerup',e=>{if(x===null)return;const dx=e.clientX-x,dy=e.clientY-y;x=null;y=null;if(Math.abs(dx)>50&&Math.abs(dx)>Math.abs(dy)*1.5)selectFrame(frame+(dx<0?1:-1))},{passive:true});el.addEventListener('pointercancel',()=>{x=null;y=null},{passive:true})}addSwipe($('#media-stage'));addSwipe(lightbox);
+const canvas=$('#stars'),ctx=canvas.getContext('2d');let seed=17;const rand=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296};
+function drawStars(){const rect=canvas.getBoundingClientRect(),dpr=Math.min(devicePixelRatio||1,2,4096/Math.max(rect.width,1));canvas.width=Math.round(rect.width*dpr);canvas.height=Math.round(rect.height*dpr);ctx.scale(dpr,dpr);seed=17;for(let i=0;i<Math.min(1800,Math.round(rect.width/4));i++){const x=rand()*rect.width,y=rand()*rect.height,r=rand()*.95+.25,a=.18+rand()*.64,s=rand();ctx.globalAlpha=a;ctx.fillStyle=s>.8?'#d4b992':'#bfc9dc';ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();if(r>1&&s>.9){ctx.globalAlpha=a*.4;ctx.fillRect(x-3,y-.3,6,.6);ctx.fillRect(x-.3,y-3,.6,6)}}ctx.globalAlpha=1}
+new ResizeObserver(()=>{layoutMap();drawStars()}).observe(map);renderMap();selectChapter(0);drawStars();
+(async()=>{try{for(const rec of await JournalStore.all())records.set(rec.id,rec);storageReady=true;refreshPlanets();selectChapter(chapter)}catch{storageReady=false;renderJournal()}})();

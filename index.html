@@ -7,10 +7,11 @@
   <meta name="robots" content="noindex,nofollow">
   <title>Наша Вселенная · Карта воспоминаний</title>
   <link rel="icon" href="assets/planets/planet-5.webp">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=3">
   <script async id="telegram-sdk" src="https://telegram.org/js/telegram-web-app.js"></script>
   <script defer src="memories.js"></script>
-  <script defer src="app.js"></script>
+  <script defer src="storage.js?v=3"></script>
+  <script defer src="app.js?v=3"></script>
 </head>
 <body>
   <header class="masthead">
@@ -28,26 +29,20 @@
         <p class="intro">Иногда целая галактика умещается<br class="desktop-break"> в нескольких наших моментах.</p>
       </div>
       <div class="map-frame">
-        <div class="map-label"><span>Атлас / 01</span><span>КАРТА ПУТИ</span></div>
-        <div id="map" class="map" aria-label="Карта из пяти глав">
+        <div class="map-label"><span>Атлас / 02</span><div class="map-tools"><span>КАРТА ПУТИ</span><button type="button" class="pan-btn" id="pan-left" aria-label="Карта влево">←</button><button type="button" class="pan-btn" id="pan-right" aria-label="Карта вправо">→</button></div></div>
+        <div class="map-scroll" id="map-scroll" tabindex="0" aria-label="Горизонтальная карта планет">
+        <div id="map" class="map" aria-label="Карта воспоминаний">
           <canvas id="stars" aria-hidden="true"></canvas>
           <div class="nebula" aria-hidden="true"></div>
-          <svg class="route" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">
-            <g stroke="#c3b9a2" stroke-opacity=".10" fill="none">
-              <ellipse cx="530" cy="310" rx="465" ry="210" transform="rotate(-14 530 310)"/>
-              <ellipse cx="530" cy="310" rx="420" ry="160" transform="rotate(-14 530 310)"/>
-              <path d="M75 310H925M530 40V560" stroke-dasharray="2 12"/>
-            </g>
-            <path d="M180 372 C230 345 245 170 320 162 S450 282 505 312 S660 115 708 150 S810 330 850 390" class="route-line"/>
-            <path d="M180 372 C230 345 245 170 320 162 S450 282 505 312 S660 115 708 150 S810 330 850 390" class="route-lit" id="route-lit" pathLength="100"/>
-            <g fill="#e0c49d"><circle cx="253" cy="249" r="3"/><circle cx="409" cy="212" r="3"/><circle cx="606" cy="235" r="3"/><circle cx="789" cy="254" r="3"/></g>
-          </svg>
+          <svg id="route" class="route" preserveAspectRatio="none" aria-hidden="true"><g id="route-grid" stroke="#c3b9a2" stroke-opacity=".10" fill="none"></g><path class="route-line" id="route-line"/><path class="route-lit" id="route-lit" pathLength="100"/><g id="route-stars" fill="#e0c49d"></g></svg>
           <div id="planets" class="planets"></div>
           <div class="constellation-tail" aria-hidden="true">✦</div>
         </div>
-        <div class="map-foot"><span><span class="map-dot"></span> Выбери планету, чтобы вспомнить</span><span class="map-count" id="map-count">01 / 05</span></div>
+        </div>
+        <div class="map-foot"><span><span class="map-dot"></span> Листай карту влево и вправо</span><span class="map-count" id="map-count">01 / 08</span></div>
       </div>
       <nav class="chapter-rail" id="chapter-rail" aria-label="Все главы"></nav>
+      <button class="add-planet" id="add-planet" type="button"><span class="add-orbit">＋</span><span><strong>Добавить планету</strong><small>Новый момент, новая орбита</small></span><span class="add-arrow">↗</span></button>
     </section>
     <section class="story" aria-labelledby="chapter-title" id="story">
       <div class="story-top"><div class="story-index"><span class="mini-orbit">○</span><span>БОРТОВОЙ ЖУРНАЛ</span></div><span class="chapter-count" id="chapter-count">01 — 05</span></div>
@@ -55,7 +50,7 @@
         <p class="eyebrow story-date" id="chapter-date">МАЙ 2026</p>
         <h2 id="chapter-title">Начало пути</h2>
       </div>
-      <div class="gallery">
+      <div class="gallery" id="gallery">
         <div class="media-stage" id="media-stage" aria-label="Фото и видео главы">
           <div class="media-backdrop" id="media-backdrop"></div>
           <img id="memory-image" alt="" draggable="false">
@@ -69,7 +64,18 @@
           <button type="button" class="icon-btn" id="next-media" aria-label="Следующий кадр"><span>›</span></button>
         </div>
       </div>
+      <div class="empty-gallery" id="empty-gallery" hidden><span>✦</span><strong>Здесь пока тихо.</strong><p>Добавь первый снимок — и планета оживёт.</p><button class="quiet-btn" id="empty-add-photo" type="button">＋ Добавить фото</button></div>
       <p class="memory-text" id="chapter-text"></p>
+      <section class="journal" aria-labelledby="journal-title">
+        <div class="journal-head"><div><p class="eyebrow">ЛИЧНАЯ ОРБИТА</p><h3 id="journal-title">Мои воспоминания</h3></div><button class="quiet-btn" type="button" id="edit-planet" hidden>Изменить планету</button></div>
+        <label for="planet-note" class="journal-label">Заметка о планете</label>
+        <textarea id="planet-note" rows="3" maxlength="10000" placeholder="Что хочется сохранить в памяти?"></textarea>
+        <div class="journal-actions"><button class="quiet-btn primary" id="save-note" type="button">Сохранить заметку</button><button class="quiet-btn" id="add-photo" type="button">＋ Фото</button></div>
+        <input id="photo-input" type="file" accept="image/jpeg,image/png,image/webp,image/avif" multiple hidden>
+        <p class="journal-status" id="journal-status" role="status" aria-live="polite"></p>
+        <p class="local-info">Только на этом устройстве. Фото и заметки не загружаются в интернет; очистка данных приложения может их удалить.</p>
+        <div class="local-photos" id="local-photos" aria-label="Добавленные фото"></div>
+      </section>
       <div class="chapter-actions">
         <button type="button" class="chapter-back" id="prev-chapter" aria-label="Предыдущая глава"><span>←</span> Назад</button>
         <button type="button" class="chapter-next" id="next-chapter"><span id="next-label">Следующая планета</span><span aria-hidden="true">↗</span></button>
@@ -77,7 +83,7 @@
       <div class="story-footer"><span class="tiny-spark">✦</span><span>Маленькие моменты. Большая вселенная.</span></div>
     </section>
   </main>
-  <footer class="footer"><span>СОЗВЕЗДИЕ НАШИХ ВОСПОМИНАНИЙ</span><span>Карта из пяти глав · Продолжение следует</span></footer>
+  <footer class="footer"><span>СОЗВЕЗДИЕ НАШИХ ВОСПОМИНАНИЙ</span><span>Карта воспоминаний · Продолжение следует</span></footer>
   <dialog id="lightbox" class="lightbox" aria-label="Просмотр фотографии">
     <button class="lightbox-close" id="lightbox-close" aria-label="Закрыть фото">×</button>
     <button class="lightbox-nav lightbox-prev" id="lightbox-prev" aria-label="Предыдущий кадр">‹</button>
@@ -85,6 +91,12 @@
     <video id="lightbox-video" controls playsinline hidden></video>
     <button class="lightbox-nav lightbox-next" id="lightbox-next" aria-label="Следующий кадр">›</button>
     <div class="lightbox-meta" id="lightbox-meta"></div>
+  </dialog>
+  <dialog class="planet-dialog" id="planet-dialog" aria-labelledby="planet-dialog-title">
+    <form id="planet-form"><div class="dialog-head"><p class="eyebrow">НОВАЯ ОРБИТА</p><button type="button" class="dialog-close" id="planet-dialog-close" aria-label="Закрыть">×</button></div><h2 id="planet-dialog-title">Новая планета</h2>
+    <label for="planet-name">Название</label><input id="planet-name" required maxlength="60" placeholder="Наш маленький мир" autocomplete="off">
+    <label for="planet-date">Дата или подпись</label><input id="planet-date" maxlength="32" placeholder="Декабрь 2026" autocomplete="off">
+    <button class="chapter-next dialog-save" id="planet-submit" type="submit"><span>Создать планету</span><span>↗</span></button><p class="journal-status" id="planet-form-status" role="status"></p></form>
   </dialog>
   <div id="live" class="sr-only" aria-live="polite"></div>
   <noscript>Для интерактивной карты потребуется JavaScript.</noscript>
