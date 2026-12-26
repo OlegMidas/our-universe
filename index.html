@@ -7,11 +7,12 @@
   <meta name="robots" content="noindex,nofollow">
   <title>Наша Вселенная · Карта воспоминаний</title>
   <link rel="icon" href="assets/planets/planet-5.webp">
-  <link rel="stylesheet" href="style.css?v=3">
+  <link rel="stylesheet" href="style.css?v=5">
   <script async id="telegram-sdk" src="https://telegram.org/js/telegram-web-app.js"></script>
   <script defer src="memories.js"></script>
-  <script defer src="storage.js?v=3"></script>
-  <script defer src="app.js?v=4"></script>
+  <script defer src="storage.js?v=5"></script>
+  <script defer src="sync.js?v=5"></script>
+  <script defer src="app.js?v=5"></script>
 </head>
 <body>
   <header class="masthead">
@@ -42,6 +43,7 @@
         <div class="map-foot"><span><span class="map-dot"></span> Листай карту влево и вправо</span><span class="map-count" id="map-count">01 / 08</span></div>
       </div>
       <nav class="chapter-rail" id="chapter-rail" aria-label="Все главы"></nav>
+      <div class="sync-card"><span class="sync-icon" aria-hidden="true">✦</span><div><strong>Общий архив</strong><small id="sync-status" aria-live="polite">Локальный режим</small></div><button id="open-sync" type="button" class="quiet-btn">Подключить</button></div>
       <button class="add-planet" id="add-planet" type="button"><span class="add-orbit">＋</span><span><strong>Добавить планету</strong><small>Новый момент, новая орбита</small></span><span class="add-arrow">↗</span></button>
     </section>
     <section class="story" aria-labelledby="chapter-title" id="story">
@@ -69,11 +71,11 @@
       <section class="journal" aria-labelledby="journal-title">
         <div class="journal-head"><div><p class="eyebrow">ЛИЧНАЯ ОРБИТА</p><h3 id="journal-title">Мои воспоминания</h3></div><button class="quiet-btn" type="button" id="edit-planet" hidden>Изменить планету</button></div>
         <label for="planet-note" class="journal-label">Заметка о планете</label>
-        <textarea id="planet-note" rows="3" maxlength="10000" placeholder="Что хочется сохранить в памяти?"></textarea>
+        <textarea id="planet-note" rows="3" maxlength="200000" placeholder="Что хочется сохранить в памяти?"></textarea>
         <div class="journal-actions"><button class="quiet-btn primary" id="save-note" type="button">Сохранить заметку</button><button class="quiet-btn" id="add-photo" type="button">＋ Фото</button></div>
         <input id="photo-input" type="file" accept="image/jpeg,image/png,image/webp,image/avif" multiple hidden>
         <p class="journal-status" id="journal-status" role="status" aria-live="polite"></p>
-        <p class="local-info">Только на этом устройстве. Фото и заметки не загружаются в интернет; очистка данных приложения может их удалить.</p>
+        <p class="local-info" id="storage-info">Локальный режим. Подключи общий архив, чтобы видеть записи с других устройств.</p>
         <div class="local-photos" id="local-photos" aria-label="Добавленные фото"></div>
       </section>
       <div class="chapter-actions">
@@ -98,6 +100,7 @@
     <label for="planet-date">Дата или подпись</label><input id="planet-date" maxlength="32" placeholder="Декабрь 2026" autocomplete="off">
     <button class="chapter-next dialog-save" id="planet-submit" type="submit"><span>Создать планету</span><span>↗</span></button><p class="journal-status" id="planet-form-status" role="status"></p></form>
   </dialog>
+  <dialog class="planet-dialog" id="sync-dialog" aria-labelledby="sync-title"><form id="sync-form"><div class="dialog-head"><p class="eyebrow">ОБЩАЯ ОРБИТА</p><button type="button" class="dialog-close" id="sync-close" aria-label="Закрыть">×</button></div><h2 id="sync-title">Общий архив</h2><p class="sync-description">Введи один и тот же секретный код на обоих устройствах. Локальные заметки и фото будут добавлены в ваш общий архив в зашифрованном виде. Без кода их нельзя прочитать.</p><label for="sync-code">Секретный код</label><input id="sync-code" type="password" required maxlength="43" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Код общего архива"><button class="chapter-next dialog-save" id="sync-connect" type="submit"><span>Подключить архив</span><span>↗</span></button><p class="journal-status" id="sync-form-status" role="status"></p><p class="local-info">Храни код в безопасном месте. Любой, кто его знает, сможет читать и изменять новые воспоминания.</p></form></dialog>
   <div id="live" class="sr-only" aria-live="polite"></div>
   <noscript>Для интерактивной карты потребуется JavaScript.</noscript>
 </body>

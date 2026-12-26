@@ -1,22 +1,25 @@
 'use strict';
-// All changes stay in this origin's IndexedDB. No upload or account requests.
-const JournalStore = (() => {
-  const name='our-universe-local-v1', store='planets';
-  let dbPromise;
-  function open(){
-    if(!dbPromise) dbPromise=new Promise((resolve,reject)=>{
-      if(!window.indexedDB){reject(new Error('IndexedDB unavailable'));return}
-      const req=indexedDB.open(name,1);
-      req.onupgradeneeded=()=>req.result.createObjectStore(store,{keyPath:'id'});
-      req.onsuccess=()=>{req.result.onversionchange=()=>{req.result.close();dbPromise=null};resolve(req.result)};
-      req.onerror=()=>reject(req.error); req.onblocked=()=>reject(new Error('Storage blocked'));
-    }).catch(error=>{dbPromise=null;throw error});return dbPromise;
-  }
-  async function all(){const db=await open();return new Promise((resolve,reject)=>{const tx=db.transaction(store,'readonly'),req=tx.objectStore(store).getAll();req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);tx.onabort=()=>reject(tx.error)})}
-  async function update(id,patch){const db=await open();return new Promise((resolve,reject)=>{
-    const tx=db.transaction(store,'readwrite'),os=tx.objectStore(store),req=os.get(id);let next;
-    req.onsuccess=()=>{try{next=patch(req.result||{id,photos:[],note:''});if(!next||next.id!==id)throw new Error('Invalid planet');os.put(next)}catch(e){reject(e);tx.abort()}};
-    tx.oncomplete=()=>resolve(next);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error('Save cancelled'));
-  })}
-  return {all,update};
+const JournalStore=(()=>{
+ const name='our-universe-local-v1', store='planets', pending='pending', remote='remote', config='config';let dbPromise;
+ const id=()=>crypto.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+ const empty=id=>({id,photos:[],note:''});
+ const metainfo=r=>({title:r.title||'',date:r.date||'',custom:!!r.custom,created:r.created||0});
+ const entity=(planet,kind,photo='')=>`${planet}|${kind}|${photo}`;
+ function makeOp(planet,kind,value,base=null,photo=''){return {entity:entity(planet,kind,photo),planet,kind,photo,value,base,id:id(),time:Date.now()}}
+ function open(){if(!dbPromise)dbPromise=new Promise((resolve,reject)=>{if(!window.indexedDB){reject(Error('IndexedDB unavailable'));return}const req=indexedDB.open(name,2);req.onupgradeneeded=()=>{const db=req.result;if(!db.objectStoreNames.contains(store))db.createObjectStore(store,{keyPath:'id'});if(!db.objectStoreNames.contains(pending))db.createObjectStore(pending,{keyPath:'entity'});if(!db.objectStoreNames.contains(remote))db.createObjectStore(remote,{keyPath:'entity'});if(!db.objectStoreNames.contains(config))db.createObjectStore(config)};req.onsuccess=()=>{req.result.onversionchange=()=>{req.result.close();dbPromise=null};resolve(req.result)};req.onerror=()=>reject(req.error);req.onblocked=()=>reject(Error('Storage blocked'))}).catch(e=>{dbPromise=null;throw e});return dbPromise}
+ async function tx(names,mode,fn){const db=await open();return new Promise((resolve,reject)=>{const t=db.transaction(names,mode);let value;const done=v=>value=v;try{fn(t,done)}catch(e){reject(e);t.abort()}t.oncomplete=()=>resolve(value);t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error||Error('Transaction cancelled'))})}
+ function getReq(t,n,k,cb){const q=t.objectStore(n).get(k);q.onsuccess=()=>cb(q.result)}
+ function allOf(n){return tx([n],'readonly',(t,done)=>{const q=t.objectStore(n).getAll();q.onsuccess=()=>done(q.result)})}
+ function queue(t,op){getReq(t,pending,op.entity,prev=>{if(prev){op.base=prev.base;op.supersedes=[prev.id,...(prev.supersedes||[])].slice(0,20)}t.objectStore(pending).put(op)})}
+ function diff(prev,next){let ops=[];if((prev.note||'')!==(next.note||''))ops.push(makeOp(next.id,'note',next.note||'',prev.note||''));if(JSON.stringify(metainfo(prev))!==JSON.stringify(metainfo(next)))ops.push(makeOp(next.id,'meta',metainfo(next),metainfo(prev)));const old=new Map((prev.photos||[]).map(p=>[p.id,p])),fresh=new Map((next.photos||[]).map(p=>[p.id,p]));for(const p of fresh.values())if(!old.has(p.id))ops.push(makeOp(next.id,'photo',p.blob,null,p.id));for(const p of old.values())if(!fresh.has(p.id))ops.push(makeOp(next.id,'photo',null,null,p.id));return ops}
+ function update(planet,patch){return tx([store,pending],'readwrite',(t,done)=>getReq(t,store,planet,prev=>{prev=prev||empty(planet);let next;try{next=patch(prev);if(!next||next.id!==planet)throw Error('Invalid planet')}catch(e){t.abort();return}t.objectStore(store).put(next);const ops=diff(prev,next);for(const op of ops)queue(t,op);done(next)})).then(v=>{window.dispatchEvent(new Event('journal-changed'));return v})}
+ function getConfig(k){return tx([config],'readonly',(t,done)=>getReq(t,config,k,done))}
+ function setConfig(k,v){return tx([config],'readwrite',t=>t.objectStore(config).put(v,k))}
+ async function pair(code){return tx([config,store,pending],'readwrite',(t,done)=>getReq(t,config,'code',prior=>{if(prior&&prior!==code){t.abort();return}if(prior===code){done(false);return}const cs=t.objectStore(config),ps=t.objectStore(pending);cs.put(code,'code');cs.put(0,'cursor');ps.clear();const q=t.objectStore(store).getAll();q.onsuccess=()=>{for(const r of q.result){if(r.note)ps.put(makeOp(r.id,'note',r.note,''));if(r.title||r.custom)ps.put(makeOp(r.id,'meta',metainfo(r),metainfo(empty(r.id))));for(const p of r.photos||[])ps.put(makeOp(r.id,'photo',p.blob,null,p.id))}done(true)}}))}
+ function applyPatch(r,p){if(p.kind==='note')return {...r,note:p.value};if(p.kind==='meta')return {...r,...p.value};const photos=(r.photos||[]).filter(photo=>photo.id!==p.photo);if(p.value)photos.push({id:p.photo,blob:p.value});return {...r,photos}}
+ // Acceptance and queue removal are atomic. Newer local edits remain pending.
+ function accept(item,payload){return tx([store,pending,remote],'readwrite',(t,done)=>getReq(t,remote,payload.entity,known=>{if(known&&known.seq>item.seq){done(false);return}t.objectStore(remote).put({entity:payload.entity,seq:item.seq,id:item.id,payload});getReq(t,pending,payload.entity,queued=>{if(queued&&queued.id!==item.id){if(queued.kind==='note'&&queued.supersedes?.includes(item.id)){queued.base=payload.value;t.objectStore(pending).put(queued)}done(false);return}if(queued)t.objectStore(pending).delete(payload.entity);getReq(t,store,payload.planet,rec=>{const before=rec||empty(payload.planet);const next=applyPatch(before,payload);t.objectStore(store).put(next);done(true)})})}))}
+ function getRemote(e){return tx([remote],'readonly',(t,done)=>getReq(t,remote,e,done))}
+ function pendingList(){return allOf(pending)}
+ return {all:()=>allOf(store),update,pair,getConfig,setConfig,accept,getRemote,pending:pendingList,entity};
 })();
